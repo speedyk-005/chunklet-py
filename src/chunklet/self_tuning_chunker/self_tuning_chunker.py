@@ -26,10 +26,9 @@ from chunklet.common.token_utils import count_tokens
 from chunklet.common.validation import IterableOfPath, IterableOfStr, validate_input
 from chunklet.document_chunker._plain_text_chunker import SECTION_BREAK_PATTERN
 from chunklet.exceptions import UnsupportedFileTypeError
+from chunklet.self_tuning_chunker.updaters import UPDATER_PRESETS, UpdaterType
 from chunklet.self_tuning_chunker.utils import is_code_like
 from chunklet.sentence_splitter._universal_splitter import UniversalSplitter
-
-from .updaters import UPDATER_PRESETS, UpdaterType
 
 COMMON_CODE_FILE_EXTENSIONS = {
     ".py",
