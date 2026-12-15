@@ -1,5 +1,3 @@
-import json
-
 import pytest
 
 from chunklet import SelfTuningChunker
@@ -20,7 +18,7 @@ def test_metric_updater(strategy, expected):
     chunker.learned_state["code"]["max_lines"] = 1
     for value in (2, 4, 11):
         chunker._update_metric("code", "max_lines", value)
-    state = json.loads(json.dumps(chunker.learned_state))
+    state = chunker.learned_state
     assert state["code"]["max_lines"] == pytest.approx(expected)
 
 
@@ -38,3 +36,14 @@ def test_default_kama_after_warmup():
 def test_unknown_updater():
     with pytest.raises(InvalidInputError):
         SelfTuningChunker(lang="en", updater="unknown")
+
+
+@pytest.mark.parametrize("strategy", ["kama", "ema", "welford", "median"])
+def test_first_chunk_with_updater(strategy):
+    chunker = SelfTuningChunker(lang="en", updater=strategy)
+    chunks = chunker.chunk_text(
+        "This is a sentence. This is another sentence.", file_type="document"
+    )
+    assert chunks
+    assert chunker.histories[("document", "max_sentences")]
+    assert chunker.learned_state["document"]["max_sentences"] >= 1
