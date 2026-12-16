@@ -20,7 +20,7 @@ pip install chunklet-py[self-tuning]
 Got a messy mix of prose and source code, and no patience to hand-tune chunk sizes for each file? The `SelfTuningChunker` watches how your sources are structured and sizes its own chunk boundaries to match. No manual constraint tuning required.
 
 It classifies every source as **document** or **code**, keeps a running memory
-(a [Kaufman Adaptive Moving Average (KAMA)](https://www.tradingview.com/support/solutions/43000773012-kaufman-s-adaptive-moving-average-kama/))
+(by default, a [Kaufman Adaptive Moving Average (KAMA)](https://www.tradingview.com/support/solutions/43000773012-kaufman-s-adaptive-moving-average-kama/))
 of structural metrics per profile, and uses that memory to size the chunks for everything you throw at it.
 
 ### Why `SelfTuningChunker` is cool. 🆒
@@ -28,7 +28,7 @@ of structural metrics per profile, and uses that memory to size the chunks for e
 Here's why:
 
 -  **Profile-Based Dispatch:** Knows documents from code by extension first, then binary sniffing, then content heuristics for anything extensionless. No setup needed!
--  **Learning Memory (KAMA Profiles):** Persists per-profile statistics via a Kaufman Adaptive Moving Average so that chunk sizes react to your real corpus, not to guessed defaults.
+-  **Learning Memory:** Updates each profile using KAMA by default so that chunk sizes react to your real corpus, not to guessed defaults.
 -  **Self-Tuning Limits:** Derives constraints from the learned profile each time instead of using fixed values. The more you chunk, the sharper it gets!
 -  **Token Budget Ceiling:** A `hard_token_limit` caps the dynamically grown `max_tokens`, so self-tuning limits never run away.
 -  **Raw Text & File Support:** Feed it file paths or raw strings; both are classified, profiled, and chunked the same way, so you never have to sort or tag your inputs.
@@ -262,9 +262,49 @@ print(chunker.learned_state)
 `max_sentences` dropped from the default `7.0` toward the prose's real ~6-7 sentences per paragraph, and both `max_tokens` values are now estimated from your actual content instead of the `512.0` default. `max_functions` started to climb because the sample packs its functions about 8 lines apart, so two per chunk is the better bet. Chunk the same corpus again and the boundaries will already fit it better! 📈
 
 !!! tip "How the Memory Works (KAMA)"
-    Each profile metric is updated with a [Kaufman Adaptive Moving Average (KAMA)](https://www.tradingview.com/support/solutions/43000773012-kaufman-s-adaptive-moving-average-kama/): the smoothing constant adapts to how efficiently the measurement is moving. When a metric is stable, the average moves slowly (keeps its estimate); when it swings, the average catches up faster. The first ten measurements per metric use the slowest constant, so the estimate warms up gently and doesn't get thrown off by a single noisy source.
+    By default, each profile metric is updated with a [Kaufman Adaptive Moving Average (KAMA)](https://www.tradingview.com/support/solutions/43000773012-kaufman-s-adaptive-moving-average-kama/): the smoothing constant adapts to how efficiently the measurement is moving. When a metric is stable, the average moves slowly (keeps its estimate); when it swings, the average catches up faster. The first ten measurements per metric use the slowest constant, so the estimate warms up gently and doesn't get thrown off by a single noisy source.
 
     The memory is per-instance and per-profile, so code and document metrics learn independently. Reset it by creating a fresh `SelfTuningChunker`, or seed it from a previous run with `initial_state`.
+
+### Choose a metric updater
+
+Pass an updater instance to control how strongly each new observation influences the learned limits.
+For example, give the latest measurement a weight of 30% and the previous estimate a weight of 70%.
+
+```python
+from chunklet import EMAUpdater, SelfTuningChunker
+
+chunker = SelfTuningChunker(lang="en", updater=EMAUpdater(alpha=0.3))
+chunks = chunker.chunk_text("A first sentence. A second sentence.", file_type="document")
+print(chunker.learned_state["document"])
+```
+
+All four strategies are available directly from `chunklet`.
+
+| Updater with default settings | When to use it |
+| --- | --- |
+| `KAMAUpdater(er_period=10, fast_period=2, slow_period=30)` | Adapt to trends in a changing corpus. Omitting `updater` gives the same behavior. |
+| `EMAUpdater(alpha=0.2)` | Give each new observation a fixed weight. Set `alpha` above zero and at most one. |
+| `WelfordUpdater()` | Give every observation equal weight in a running mean. |
+| `SlidingMedianUpdater(window=10)` | Reduce the effect of outliers using the most recent observations. |
+
+The chunker keeps a separate history for each metric in each profile. Passing `initial_state` restores estimates only.
+Welford and the sliding median start from the first new observation. KAMA starts a new warm-up period.
+
+To implement your own strategy, subclass `MetricUpdater`. The chunker appends the latest observation before
+calling `update`, so read the last value from `history[-1]` and leave the list unchanged.
+
+```python
+from chunklet import MetricUpdater, SelfTuningChunker
+
+
+class LatestValue(MetricUpdater):
+    def update(self, history: list[float], previous: float) -> float:
+        return history[-1]
+
+
+chunker = SelfTuningChunker(lang="en", updater=LatestValue())
+```
 
 ## Batch: Chunk Multiple Sources! 📚
 
@@ -359,7 +399,7 @@ Self-tuning *is* adaptive chunking, same family, not competitors. The difference
 
 That single distinction cascades into everything below.
 
-**They pick a splitter, we tune one.** Tools like [`adaptive-chunking`](https://github.com/ekimetrics/adaptive-chunking) (from the LREC 2026 paper "Optimizing Chunking-Method Selection for RAG") and `adaptive-oci-chunking` run recursive, page, and LLM-regex splitters in parallel, score each candidate with intrinsic metrics (size compliance, intra-chunk cohesion, contextual coherence, ...), and keep the highest scorer. `SelfTuningChunker` never changes the chunking method: it always drives the same `CodeChunker` and `DocumentChunker`, but the *limits* those chunkers use (`max_lines`, `max_functions`, `max_sentences`, `max_section_breaks`, `max_tokens`) are recalculated from a running, KAMA-smoothed profile of everything you've already processed.
+**They pick a splitter, we tune one.** Tools like [`adaptive-chunking`](https://github.com/ekimetrics/adaptive-chunking) (from the LREC 2026 paper "Optimizing Chunking-Method Selection for RAG") and `adaptive-oci-chunking` run recursive, page, and LLM-regex splitters in parallel, score each candidate with intrinsic metrics (size compliance, intra-chunk cohesion, contextual coherence, ...), and keep the highest scorer. `SelfTuningChunker` never changes the chunking method: it always drives the same `CodeChunker` and `DocumentChunker`, but the *limits* those chunkers use (`max_lines`, `max_functions`, `max_sentences`, `max_section_breaks`, `max_tokens`) are recalculated from a running profile of everything you've already processed.
 
 **Online macro learning beats post-hoc micro scoring.** Because scoring-based tools decide per document, their choice for one file tells you nothing about the next. `SelfTuningChunker` learns *while it works through your sources*: each source updates the profile before it's chunked, so file #100 is automatically chunked with sharper boundaries than file #1 at no extra cost.
 
@@ -377,7 +417,7 @@ That single distinction cascades into everything below.
 | Decision unit | One document at a time | The running corpus profile |
 | Passes over text | Several (strategies plus scoring) | One measurement pass plus chunking |
 | Inference needed | Often LLM and/or embeddings | None |
-| Cross-document learning | None | KAMA-smoothed across all sources |
+| Cross-document learning | None | Configurable smoothing (KAMA by default) |
 | Deterministic | Varies | Yes |
 
 Reach for per-document adaptive tools when an individual document is wild enough that a *method* change is needed. Reach for `SelfTuningChunker` when you have a stream of mixed text/code sources and want boundaries that sharpen as they go, without an LLM call or embedding pass per document.
