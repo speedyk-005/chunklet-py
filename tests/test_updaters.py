@@ -1,16 +1,24 @@
 import pytest
 
-from chunklet import SelfTuningChunker
+from chunklet import (
+    EMAUpdater,
+    KAMAUpdater,
+    MetricUpdater,
+    SelfTuningChunker,
+    SlidingMedianUpdater,
+    WelfordUpdater,
+)
 from chunklet.exceptions import InvalidInputError
 
 
 @pytest.mark.parametrize(
     ("strategy", "expected"),
     [
-        ("ema", 3.608),
-        ("welford", 17 / 3),
-        ("median", 4),
-        (lambda history, prev, curr: curr, 11),
+        (EMAUpdater(), 3.608),
+        (WelfordUpdater(), 17 / 3),
+        (SlidingMedianUpdater(), 4),
+        (SlidingMedianUpdater(window=2), 7.5),
+        (EMAUpdater(alpha=1), 11),
     ],
 )
 def test_metric_updater(strategy, expected):
@@ -38,7 +46,9 @@ def test_unknown_updater():
         SelfTuningChunker(lang="en", updater="unknown")
 
 
-@pytest.mark.parametrize("strategy", ["kama", "ema", "welford", "median"])
+@pytest.mark.parametrize(
+    "strategy", [KAMAUpdater(), EMAUpdater(), WelfordUpdater(), SlidingMedianUpdater()]
+)
 def test_first_chunk_with_updater(strategy):
     chunker = SelfTuningChunker(lang="en", updater=strategy)
     chunks = chunker.chunk_text(
@@ -47,3 +57,40 @@ def test_first_chunk_with_updater(strategy):
     assert chunks
     assert chunker.histories[("document", "max_sentences")]
     assert chunker.learned_state["document"]["max_sentences"] >= 1
+
+
+def test_configurable_kama():
+    updater = KAMAUpdater(er_period=2, fast_period=1, slow_period=3)
+    assert updater.update([2, 4], 2) == 3
+    assert updater.update([2, 4, 6], 3) == 6
+    assert updater.update([6, 6, 6], 2) == 3
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [
+        lambda: KAMAUpdater(er_period=0),
+        lambda: KAMAUpdater(fast_period=4, slow_period=3),
+        lambda: EMAUpdater(alpha=0),
+        lambda: EMAUpdater(alpha=1.1),
+        lambda: SlidingMedianUpdater(window=0),
+        lambda: SlidingMedianUpdater(window=1.5),
+    ],
+)
+def test_invalid_parameters(factory):
+    with pytest.raises(ValueError):
+        factory()
+
+
+def test_custom_strategy_receives_independent_histories():
+    class Maximum(MetricUpdater):
+        def update(self, history, previous):
+            return max(history)
+
+    chunker = SelfTuningChunker(lang="en", updater=Maximum())
+    chunker._update_metric("code", "max_tokens", 100)
+    chunker._update_metric("document", "max_tokens", 20)
+    chunker._update_metric("code", "max_tokens", 50)
+    assert chunker.learned_state["code"]["max_tokens"] == 100
+    assert chunker.learned_state["document"]["max_tokens"] == 20
+    assert chunker.histories[("code", "max_tokens")] == [100, 50]

@@ -1,65 +1,91 @@
-from collections.abc import Callable
+"""Strategies for smoothing each learned metric independently."""
+
+from abc import ABC, abstractmethod
 from itertools import pairwise
 from statistics import median
-from typing import Literal
-
-MetricUpdater = Callable[[list[float], float, float], float]
-
-# Constant for KAMA
-ER_PERIOD = 10
-FAST_SC = 2 / 3
-SLOW_SC = 2 / 31
 
 
-def kama_updater(history: list[float], prev: float, curr: float) -> float:
-    """Smooth a metric using Kaufman's adaptive moving average."""
-    history.append(curr)
-    if len(history) <= ER_PERIOD:
-        sc = SLOW_SC
-    else:
-        net_movement = abs(history[-1] - history[-1 - ER_PERIOD])
-        recent_values = history[-(ER_PERIOD + 1) :]
-        total_movement = sum(abs(c - p) for p, c in pairwise(recent_values))
-        er = (net_movement / total_movement) if total_movement else 0.0
-        sc = (er * (FAST_SC - SLOW_SC) + SLOW_SC) ** 2
-    return prev + sc * (curr - prev)
+class MetricUpdater(ABC):
+    """Estimate a metric using the history provided by the chunker."""
+
+    @abstractmethod
+    def update(self, history: list[float], previous: float) -> float:
+        """Return the new estimate without modifying the history.
+
+        Args:
+            history: Observations for this metric, including the newest one last.
+            previous: Estimate before the latest observation.
+        """
 
 
-def ema_updater(alpha: float = 0.2) -> MetricUpdater:
-    """Return an exponential moving average with a fixed smoothing factor."""
-    if not 0 < alpha <= 1:
-        raise ValueError("alpha must be in (0, 1]")
-
-    def _update(history: list[float], prev: float, curr: float) -> float:
-        history.append(curr)
-        return prev + alpha * (curr - prev)
-
-    return _update
+def _positive_period(value: int, name: str) -> None:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError(f"{name} must be a positive integer")
 
 
-def welford_updater(history: list[float], prev: float, curr: float) -> float:
-    """Compute the mean of observations since initialization."""
-    history.append(curr)
-    return prev + (curr - prev) / len(history)
+class KAMAUpdater(MetricUpdater):
+    """Kaufman adaptive moving average with a slow warm-up."""
+
+    def __init__(
+        self, er_period: int = 10, fast_period: int = 2, slow_period: int = 30
+    ):
+        """Configure the efficiency ratio and smoothing periods.
+
+        Args:
+            er_period: Number of changes used to measure efficiency.
+            fast_period: Smoothing period for directional movement.
+            slow_period: Smoothing period for noise and warm-up.
+        """
+        _positive_period(er_period, "er_period")
+        _positive_period(fast_period, "fast_period")
+        _positive_period(slow_period, "slow_period")
+        if fast_period > slow_period:
+            raise ValueError("fast_period must not exceed slow_period")
+        self.er_period = er_period
+        self.fast = 2 / (fast_period + 1)
+        self.slow = 2 / (slow_period + 1)
+
+    def update(self, history: list[float], previous: float) -> float:
+        """Adapt smoothing to the ratio of net movement to total movement."""
+        smoothing = self.slow
+        if len(history) > self.er_period:
+            recent = history[-(self.er_period + 1) :]
+            movement = sum(abs(b - a) for a, b in pairwise(recent))
+            efficiency = abs(recent[-1] - recent[0]) / movement if movement else 0.0
+            smoothing = (efficiency * (self.fast - self.slow) + self.slow) ** 2
+        return previous + smoothing * (history[-1] - previous)
 
 
-def sliding_median_updater(window: int = 10) -> MetricUpdater:
-    """Return a median filter over the most recent observations."""
-    if window < 1:
-        raise ValueError("window must be positive")
+class EMAUpdater(MetricUpdater):
+    """Exponential moving average with a fixed weight."""
 
-    def _update(history: list[float], prev: float, curr: float) -> float:
-        history.append(curr)
-        return float(median(history[-window:]))
+    def __init__(self, alpha: float = 0.2):
+        """Set the weight of the latest observation in (0, 1]."""
+        if not 0 < alpha <= 1:
+            raise ValueError("alpha must be in (0, 1]")
+        self.alpha = alpha
 
-    return _update
+    def update(self, history: list[float], previous: float) -> float:
+        """Move a fixed fraction of the gap toward the newest value."""
+        return previous + self.alpha * (history[-1] - previous)
 
 
-UPDATER_PRESETS: dict[str, MetricUpdater] = {
-    "kama": kama_updater,
-    "ema": ema_updater(alpha=0.2),
-    "welford": welford_updater,
-    "median": sliding_median_updater(window=10),
-}
+class WelfordUpdater(MetricUpdater):
+    """Online mean giving each observation equal weight."""
 
-UpdaterType = Literal["kama", "ema", "welford", "median"] | MetricUpdater
+    def update(self, history: list[float], previous: float) -> float:
+        """Start a new mean with the first observation."""
+        return previous + (history[-1] - previous) / len(history)
+
+
+class SlidingMedianUpdater(MetricUpdater):
+    """Median of a moving window of observations."""
+
+    def __init__(self, window: int = 10):
+        """Set the maximum number of recent observations to include."""
+        _positive_period(window, "window")
+        self.window = window
+
+    def update(self, history: list[float], previous: float) -> float:
+        """Use all available observations until the window fills."""
+        return float(median(history[-self.window :]))

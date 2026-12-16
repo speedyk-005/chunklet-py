@@ -26,7 +26,7 @@ from chunklet.common.token_utils import count_tokens
 from chunklet.common.validation import IterableOfPath, IterableOfStr, validate_input
 from chunklet.document_chunker._plain_text_chunker import SECTION_BREAK_PATTERN
 from chunklet.exceptions import UnsupportedFileTypeError
-from chunklet.self_tuning_chunker.updaters import UPDATER_PRESETS, UpdaterType
+from chunklet.self_tuning_chunker.updaters import KAMAUpdater, MetricUpdater
 from chunklet.self_tuning_chunker.utils import is_code_like
 from chunklet.sentence_splitter._universal_splitter import UniversalSplitter
 
@@ -100,7 +100,7 @@ class SelfTuningChunker:
         hard_token_limit: int = 1024,
         initial_state: dict | None = None,
         verbose: bool = False,
-        updater: UpdaterType = "kama",
+        updater: MetricUpdater | None = None,
     ):
         """
         Initializes the SelfTuningChunker.
@@ -115,14 +115,10 @@ class SelfTuningChunker:
                 profiles (e.g. exported from a previous ``learned_state``). Missing
                 profiles or metrics fall back to the built-in defaults.
             verbose: Enable verbose logging.
-            updater: Choose kama (default), ema, welford, median or a callable
-                taking the metric history, previous estimate and observation.
-                The callable owns history updates and returns the new estimate.
+            updater: Strategy for each learned metric. Defaults to KAMAUpdater.
                 Restoring initial_state restores estimates only, not histories.
         """
-        self._updater = (
-            UPDATER_PRESETS[updater] if isinstance(updater, str) else updater
-        )
+        self._updater = KAMAUpdater() if updater is None else updater
         self._verbose = verbose
         self._lang = lang
         self.token_counter = token_counter
@@ -173,7 +169,8 @@ class SelfTuningChunker:
     def _update_metric(self, profile_type: str, key: str, current_value: float) -> None:
         history = self.histories[(profile_type, key)]
         profile = self.learned_state[profile_type]
-        profile[key] = self._updater(history, profile[key], current_value)
+        history.append(current_value)
+        profile[key] = self._updater.update(history, profile[key])
 
     @staticmethod
     def _merge_initial_state(initial_state: dict | None) -> dict:

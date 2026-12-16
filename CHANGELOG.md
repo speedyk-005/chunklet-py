@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **SelfTuningChunker metric updaters**: Select KAMA (default), EMA, Welford mean, sliding median, or a custom callable to update learned metrics.
+- **SelfTuningChunker metric updaters**: Select KAMA (default), EMA, Welford mean, sliding median, or a custom `MetricUpdater` subclass to update learned metrics.
 
 ### Fixed
 - **Windows multiprocessing**: Made the batch result/exception wrapper picklable so `chunk_files()` works with spawned workers.
