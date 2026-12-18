@@ -45,11 +45,6 @@ __all__ = [
     "SentenceSplitter",
     "DocumentChunker",
     "SelfTuningChunker",
-    "MetricUpdater",
-    "KAMAUpdater",
-    "EMAUpdater",
-    "SlidingMedianUpdater",
-    "WelfordUpdater",
     "CodeChunker",
     "Visualizer",
 ]
@@ -60,11 +55,6 @@ _LOOKUP = {
     "SentenceSplitter": "chunklet.sentence_splitter",
     "DocumentChunker": "chunklet.document_chunker",
     "SelfTuningChunker": "chunklet.self_tuning_chunker",
-    "MetricUpdater": "chunklet.self_tuning_chunker.updaters",
-    "KAMAUpdater": "chunklet.self_tuning_chunker.updaters",
-    "EMAUpdater": "chunklet.self_tuning_chunker.updaters",
-    "SlidingMedianUpdater": "chunklet.self_tuning_chunker.updaters",
-    "WelfordUpdater": "chunklet.self_tuning_chunker.updaters",
     "CodeChunker": "chunklet.code_chunker",
     "Visualizer": "chunklet.visualizer",
 }

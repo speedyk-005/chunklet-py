@@ -1,6 +1,7 @@
 import pytest
 
-from chunklet import (
+from chunklet.exceptions import InvalidInputError
+from chunklet.self_tuning_chunker import (
     EMAUpdater,
     KAMAUpdater,
     MetricUpdater,
@@ -8,7 +9,6 @@ from chunklet import (
     SlidingMedianUpdater,
     WelfordUpdater,
 )
-from chunklet.exceptions import InvalidInputError
 
 
 @pytest.mark.parametrize(
