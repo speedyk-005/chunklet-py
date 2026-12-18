@@ -272,14 +272,15 @@ Pass an updater instance to control how strongly each new observation influences
 For example, give the latest measurement a weight of 30% and the previous estimate a weight of 70%.
 
 ```python
-from chunklet import EMAUpdater, SelfTuningChunker
+from chunklet import SelfTuningChunker
+from chunklet.self_tuning_chunker import EMAUpdater
 
 chunker = SelfTuningChunker(lang="en", updater=EMAUpdater(alpha=0.3))
 chunks = chunker.chunk_text("A first sentence. A second sentence.", file_type="document")
 print(chunker.learned_state["document"])
 ```
 
-All four strategies are available directly from `chunklet`.
+All four strategies are available from `chunklet.self_tuning_chunker`.
 
 | Updater with default settings | When to use it |
 | --- | --- |
@@ -295,7 +296,8 @@ To implement your own strategy, subclass `MetricUpdater`. The chunker appends th
 calling `update`, so read the last value from `history[-1]` and leave the list unchanged.
 
 ```python
-from chunklet import MetricUpdater, SelfTuningChunker
+from chunklet import SelfTuningChunker
+from chunklet.self_tuning_chunker import MetricUpdater
 
 
 class LatestValue(MetricUpdater):
