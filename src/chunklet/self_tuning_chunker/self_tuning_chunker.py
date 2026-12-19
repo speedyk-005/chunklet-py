@@ -26,6 +26,7 @@ from chunklet.common.token_utils import count_tokens
 from chunklet.common.validation import IterableOfPath, IterableOfStr, validate_input
 from chunklet.document_chunker._plain_text_chunker import SECTION_BREAK_PATTERN
 from chunklet.exceptions import UnsupportedFileTypeError
+from chunklet.self_tuning_chunker.updaters import KAMAUpdater, MetricUpdater
 from chunklet.self_tuning_chunker.utils import is_code_like
 from chunklet.sentence_splitter._universal_splitter import UniversalSplitter
 
@@ -57,10 +58,6 @@ COMMON_CODE_FILE_EXTENSIONS = {
     ".bash",
 }
 
-# Constant for KAMA
-ER_PERIOD = 10
-FAST_SC = 2 / 3
-SLOW_SC = 2 / 31
 
 # Metric constants
 IDEAL_LINES_PER_FUNCTION = 15
@@ -90,7 +87,7 @@ class SelfTuningChunker:
 
     Key Features:
         - Profile-based dispatch: classifies each source as code or document via heuristic.
-        - Learning memory (KAMA profiles): persists per-profile stats via Kaufman Adaptive Moving Average.
+        - Learning memory: updates per-profile stats using KAMA by default.
         - Self-tuning limits: derives constraints from the learned profile each time instead of using fixed values.
         - Enriched chunk metadata: adds inferred_type to each chunk.
     """
@@ -103,6 +100,7 @@ class SelfTuningChunker:
         hard_token_limit: int = 1024,
         initial_state: dict | None = None,
         verbose: bool = False,
+        updater: MetricUpdater | None = None,
     ):
         """
         Initializes the SelfTuningChunker.
@@ -117,7 +115,10 @@ class SelfTuningChunker:
                 profiles (e.g. exported from a previous ``learned_state``). Missing
                 profiles or metrics fall back to the built-in defaults.
             verbose: Enable verbose logging.
+            updater: Strategy for each learned metric. Defaults to KAMAUpdater.
+                Restoring initial_state restores estimates only, not histories.
         """
+        self._updater = KAMAUpdater() if updater is None else updater
         self._verbose = verbose
         self._lang = lang
         self.token_counter = token_counter
@@ -165,34 +166,11 @@ class SelfTuningChunker:
         self.document_chunker.verbose = value
         self.code_chunker.verbose = value
 
-    def _update_kama(self, profile_type: str, key: str, current_value: float) -> None:
-        """Update the given profile metric with an Kaufman Adaptive Moving Average."""
+    def _update_metric(self, profile_type: str, key: str, current_value: float) -> None:
         history = self.histories[(profile_type, key)]
-        previous_kama = self.learned_state[profile_type][key]
-
+        profile = self.learned_state[profile_type]
         history.append(current_value)
-
-        # KAMA needs ER_PERIOD + 1 observations to measure efficiency
-        if len(history) <= ER_PERIOD:
-            smoothing_constant = SLOW_SC
-        else:
-            net_movement = abs(history[-1] - history[-1 - ER_PERIOD])
-            recent_values = history[-(ER_PERIOD + 1) :]
-            total_movement = sum(
-                abs(curr - prev) for prev, curr in pairwise(recent_values)
-            )
-
-            # Map efficiency onto the fast/slow smoothing range
-            # to obtain KAMA's adaptive smoothing constant
-            efficiency_ratio = (
-                (net_movement / total_movement) if total_movement else 0.0
-            )
-            smoothing_constant = (efficiency_ratio * (FAST_SC - SLOW_SC) + SLOW_SC) ** 2
-
-        # Move only a fraction of the gap toward the new observation
-        self.learned_state[profile_type][key] = previous_kama + smoothing_constant * (
-            current_value - previous_kama
-        )
+        profile[key] = self._updater.update(history, profile[key])
 
     @staticmethod
     def _merge_initial_state(initial_state: dict | None) -> dict:
@@ -268,17 +246,17 @@ class SelfTuningChunker:
         return file_type
 
     def _fit_max_lines(self, text: str, fx_matches: list) -> None:
-        """Fold the average spacing between functions into the code max_lines KAMA."""
+        """Fold the average spacing between functions into the code max_lines estimate."""
         if len(fx_matches) < 2:
             return
 
         starts = [text[:start].count("\n") + 1 for _, start, _ in fx_matches]
         diffs = [abs(b - a) for a, b in pairwise(starts)]
         avg_diff = sum(diffs) / len(diffs)
-        self._update_kama("code", key="max_lines", current_value=avg_diff)
+        self._update_metric("code", key="max_lines", current_value=avg_diff)
 
     def _fit_max_functions(self, text: str, fx_matches: list) -> None:
-        """Fold the 1-or-2 function-per-chunk signal into the code max_functions KAMA."""
+        """Fold the 1-or-2 function-per-chunk signal into the code max_functions estimate."""
         if len(fx_matches) < 2:
             return
 
@@ -286,18 +264,18 @@ class SelfTuningChunker:
         diffs = [abs(b - a) for a, b in pairwise(starts)]
         avg_diff = sum(diffs) / len(diffs)
         functions_per_chunk = 1 if avg_diff > IDEAL_LINES_PER_FUNCTION / 2 else 2
-        self._update_kama(
+        self._update_metric(
             "code", key="max_functions", current_value=functions_per_chunk
         )
 
     def _fit_sentences_per_para(self, paragraphs: list[str]) -> None:
-        """Fold the average sentences-per-paragraph into the document KAMA."""
+        """Fold the average sentences-per-paragraph into the document estimate."""
         sentence_counts = [len(self._sentence_splitter.split(p)) for p in paragraphs]
         if not sentence_counts:
             return
 
         avg_sent = sum(sentence_counts) / len(sentence_counts)
-        self._update_kama(
+        self._update_metric(
             "document",
             key="max_sentences",
             current_value=min(
@@ -307,22 +285,22 @@ class SelfTuningChunker:
         )
 
     def _fit_section_breaks(self, lines: list[str], paragraphs: list[str]) -> None:
-        """Fold header density and the section-break signal into the document KAMA."""
+        """Fold header density and the section-break signal into the document estimate."""
         marker_count = sum(1 for line in lines if SECTION_BREAK_PATTERN.match(line))
         density = marker_count / max(1, len(paragraphs))
-        self._update_kama(
+        self._update_metric(
             "document",
             key="header_density_ratio",
             current_value=density,
         )
-        self._update_kama(
+        self._update_metric(
             "document",
             key="max_section_breaks",
             current_value=2 if density > SECTION_DENSITY_THRESHOLD else 1,
         )
 
     def _fit_max_tokens_code(self, text: str, starts: list[int]) -> None:
-        """Fold the average token span between functions into the code max_tokens KAMA."""
+        """Fold the average token span between functions into the code max_tokens estimate."""
         if self.token_counter is None:
             return
 
@@ -330,7 +308,7 @@ class SelfTuningChunker:
             return
 
         spans = [text[a:b] for a, b in pairwise(starts[:TOKEN_SAMPLE_SIZE])]
-        self._update_kama(
+        self._update_metric(
             "code",
             key="max_tokens",
             current_value=(
@@ -339,7 +317,7 @@ class SelfTuningChunker:
         )
 
     def _fit_max_tokens_document(self, paragraphs: list[str]) -> None:
-        """Fold the average paragraph token count into the document max_tokens KAMA."""
+        """Fold the average paragraph token count into the document max_tokens estimate."""
         if self.token_counter is None:
             return
 
@@ -347,7 +325,7 @@ class SelfTuningChunker:
         if not paras:
             return
 
-        self._update_kama(
+        self._update_metric(
             "document",
             key="max_tokens",
             current_value=(
@@ -356,7 +334,7 @@ class SelfTuningChunker:
         )
 
     def _fit(self, text: str, profile_type: Literal["code", "document"]) -> None:
-        """Measure structural metrics from text and fold them into the KAMA state."""
+        """Measure structural metrics from text and fold them into the learned state."""
         if not text or text.isspace():
             return
 

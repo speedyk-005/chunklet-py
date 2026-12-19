@@ -358,6 +358,8 @@ A huge thank you to the awesome people who helped shape Chunklet-py:
 - [bh-official](https://github.com/bh-official): Added batch JSONL export example
 - [@vankudothuadhinaik](https://github.com/vankudothuadhinaik): fixed Windows multiprocessing pickling for batch processing (#104).
 
+- [@sanskar024](https://github.com/sanskar024): added pluggable metric updaters for SelfTuningChunker (#116).
+
 ---
 
 📜 License
