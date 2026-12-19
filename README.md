@@ -357,6 +357,7 @@ A huge thank you to the awesome people who helped shape Chunklet-py:
 - [@AkshatSharma25](https://github.com/AkshatSharma25): fixed EML metadata extraction to capture all header fields.
 - [bh-official](https://github.com/bh-official): Added batch JSONL export example
 - [@vankudothuadhinaik](https://github.com/vankudothuadhinaik): fixed Windows multiprocessing pickling for batch processing (#104).
+- [@kanalia7355](https://github.com/kanalia7355): updated the yasbd language lookup for yasbd v1.1.0 (#118).
 
 ---
 

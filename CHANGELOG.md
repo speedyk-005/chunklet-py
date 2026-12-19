@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **yasbd v1.1.0**: Read the supported language codes from `yasbd.SUPPORTED_LANGUAGES` instead of the deprecated `get_supported_langs()`, and require `yasbd-lib>=1.1.0,<2.0`.
+
 ### Fixed
 - **Windows multiprocessing**: Made the batch result/exception wrapper picklable so `chunk_files()` works with spawned workers.
 
