@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **SelfTuningChunker metric updaters**: Select KAMA (default), EMA, Welford mean, sliding median, or a custom `MetricUpdater` subclass to update learned metrics.
 
+### Changed
+- **yasbd supported languages**: Read the supported language codes from `yasbd.SUPPORTED_LANGUAGES` instead of the deprecated `get_supported_langs()`, and require `yasbd-lib>=1.1.0,<2.0`.
+
 ### Fixed
 - **Windows multiprocessing**: Made the batch result/exception wrapper picklable so `chunk_files()` works with spawned workers.
 
