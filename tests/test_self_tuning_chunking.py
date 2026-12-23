@@ -8,7 +8,7 @@ from chunklet import (
     SelfTuningChunker,
     UnsupportedFileTypeError,
 )
-from chunklet.exceptions import FileProcessingError
+from chunklet.exceptions import FileProcessingError, InvalidInputError
 
 # --- Helpers ---
 
@@ -218,6 +218,100 @@ def test_hard_token_limit_caps_learned_max_tokens(monkeypatch):
     assert chunker.code_chunker.max_tokens == 128
     assert chunker.document_chunker.max_tokens == 128
     assert all(simple_token_counter(chunk.content) <= 128 for chunk in chunks)
+
+
+# --- Calibration Tests ---
+
+
+def test_fit_learns_the_same_state_as_chunking_the_samples(chunker):
+    """Test that fit() on files learns what a full warm-up pass over them learns."""
+    warmup = SelfTuningChunker(lang="en", token_counter=simple_token_counter)
+    list(warmup.chunk_files(SOURCES, n_jobs=1))
+
+    assert chunker.fit(SOURCES) is chunker
+    assert chunker.learned_state == warmup.learned_state
+    assert chunker.histories == warmup.histories
+
+
+def test_fit_accepts_a_mix_of_paths_and_texts(chunker):
+    """Test that Paths, path strings and raw texts can be mixed, from any iterable."""
+    text = Path(SAMPLE_DOCUMENT).read_text()
+    expected = SelfTuningChunker(lang="en", token_counter=simple_token_counter)
+    expected.chunk_file(SAMPLE_CODE)
+    expected.chunk_file(SAMPLE_DOCUMENT)
+    expected.chunk_text(text)
+
+    chunker.fit(sample for sample in (Path(SAMPLE_CODE), SAMPLE_DOCUMENT, text))
+
+    assert chunker.learned_state == expected.learned_state
+
+
+def test_fit_does_not_chunk(chunker, monkeypatch):
+    """Test that fit() never runs the chunking step."""
+
+    def fail(*args, **kwargs):
+        pytest.fail("fit() should not chunk")
+
+    monkeypatch.setattr(chunker.document_chunker, "chunk_text", fail)
+    monkeypatch.setattr(chunker.code_chunker, "chunk_text", fail)
+
+    chunker.fit(SOURCES)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "no such file.txt",
+        "A sentence. " * 1000,
+        "\u6587" * 200,  # fewer than 260 characters, but too many bytes for a file name
+        "null \0 byte",
+    ],
+)
+def test_fit_reads_other_strings_as_text(chunker, text):
+    """Test that a string that names no file is learned from as raw text."""
+    chunker.fit([text])
+
+    assert chunker.histories[("document", "max_sentences")]
+
+
+@pytest.mark.parametrize("text", ["", ".", "samples"])
+def test_fit_does_not_read_a_directory_as_a_file(chunker, text):
+    """Test that strings that name a directory (or nothing) don't raise."""
+    chunker.fit([text])
+
+
+def test_fit_rejects_invalid_samples(chunker):
+    """Test that a lone string, or a sample that is no string or path, is refused."""
+    with pytest.raises(InvalidInputError):
+        chunker.fit(SAMPLE_DOCUMENT)
+    with pytest.raises(InvalidInputError, match="type=int"):
+        chunker.fit([42])
+
+
+def test_fit_raises_for_a_missing_path(chunker):
+    """Test that a missing file given as a Path is an error, not raw text."""
+    with pytest.raises(FileProcessingError):
+        chunker.fit([Path("/path/to/nonexistent/file.py")])
+
+
+def test_frozen_keeps_the_learned_state(chunker):
+    """Test that nothing updates the learned state while frozen, and learning can resume."""
+    assert chunker.frozen is False
+    chunker.fit(SOURCES)
+    before = copy.deepcopy(chunker.learned_state)
+    text = Path(SAMPLE_DOCUMENT).read_text()
+
+    chunker.frozen = True
+    assert chunker.chunk_file(SAMPLE_CODE)
+    assert chunker.chunk_text(text)
+    assert list(chunker.chunk_texts([text], n_jobs=1))
+    assert list(chunker.chunk_files(SOURCES, n_jobs=2))
+    chunker.fit(SOURCES)
+    assert chunker.learned_state == before
+
+    chunker.frozen = False
+    chunker.fit(SOURCES)
+    assert chunker.learned_state != before
 
 
 # --- Error Handling Tests ---

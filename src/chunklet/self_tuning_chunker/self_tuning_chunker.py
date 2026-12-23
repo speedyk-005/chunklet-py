@@ -7,12 +7,12 @@ content characteristics instead of using fixed limits.
 
 import copy
 import os
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Iterator
 from functools import partial
 from itertools import chain, pairwise
 from pathlib import Path
-from typing import Annotated, Any, Callable, Generator, Literal
+from typing import Annotated, Any, Callable, Generator, Literal, Self
 
 from pydantic import Field
 
@@ -25,7 +25,7 @@ from chunklet.common.path_utils import is_binary_file, read_text_file
 from chunklet.common.token_utils import count_tokens
 from chunklet.common.validation import IterableOfPath, IterableOfStr, validate_input
 from chunklet.document_chunker._plain_text_chunker import SECTION_BREAK_PATTERN
-from chunklet.exceptions import UnsupportedFileTypeError
+from chunklet.exceptions import InvalidInputError, UnsupportedFileTypeError
 from chunklet.self_tuning_chunker.updaters import KAMAUpdater, MetricUpdater
 from chunklet.self_tuning_chunker.utils import is_code_like
 from chunklet.sentence_splitter._universal_splitter import UniversalSplitter
@@ -90,6 +90,10 @@ class SelfTuningChunker:
         - Learning memory: updates per-profile stats using KAMA by default.
         - Self-tuning limits: derives constraints from the learned profile each time instead of using fixed values.
         - Enriched chunk metadata: adds inferred_type to each chunk.
+        - Calibration: learn from samples with `fit()`, then set `frozen` to lock the learned state.
+
+    Attributes:
+        frozen: While True, nothing updates the learned state. Defaults to False.
     """
 
     @validate_input
@@ -123,6 +127,7 @@ class SelfTuningChunker:
         self._lang = lang
         self.token_counter = token_counter
         self.hard_token_limit = hard_token_limit
+        self.frozen = False
 
         self.histories = defaultdict(list)
         self.learned_state = self._merge_initial_state(initial_state)
@@ -335,7 +340,7 @@ class SelfTuningChunker:
 
     def _fit(self, text: str, profile_type: Literal["code", "document"]) -> None:
         """Measure structural metrics from text and fold them into the learned state."""
-        if not text or text.isspace():
+        if self.frozen or not text or text.isspace():
             return
 
         if profile_type == "code":
@@ -353,6 +358,79 @@ class SelfTuningChunker:
             self._fit_sentences_per_para(paragraphs)
             self._fit_section_breaks(lines, paragraphs)
             self._fit_max_tokens_document(paragraphs)
+
+    def _fit_and_stream_pairs(
+        self, texts: IterableOfStr, base_metadata: dict[str, Any] | None = None
+    ) -> Iterator:
+        """Fit each text, then yield the arguments `chunk_text` needs for it."""
+        for text in texts:
+            file_type = self._detect_file_type(text)
+            self._fit(text, file_type)
+            yield text, base_metadata, file_type
+
+    def _fit_and_stream_tuples(self, paths: IterableOfPath) -> Iterator:
+        """Fit each text extracted from the files, then yield the arguments `chunk_text` needs for it."""
+        for path in paths:
+            path = Path(path)
+            file_type = self._detect_file_type(path)
+            text_or_gen, metadata = self.document_chunker.extract_text_and_metadata(
+                path, path.suffix
+            )
+
+            if isinstance(text_or_gen, str):
+                text_or_gen = [text_or_gen]
+
+            for text in text_or_gen:
+                self._fit(text, file_type)
+                yield text, metadata, file_type
+
+    @staticmethod
+    def _is_existing_file(text: str) -> bool:
+        """Tell whether a string names an existing file, rather than being raw text."""
+        try:
+            return Path(text).is_file()
+        except (OSError, ValueError):  # too long or not valid as a path: raw text
+            return False
+
+    @validate_input
+    def fit(self, samples: IterableOfPath) -> Self:
+        """
+        Learns from sample files and texts without chunking them.
+
+        Set `frozen` to True afterwards to keep the learned state as it is while chunking.
+        Does nothing while `frozen` is True.
+
+        Args:
+            samples: A non-string iterable of file paths, raw texts, or a mix of both.
+                A string is read as a file if it names an existing one, and is used as
+                raw text otherwise. Pass a `Path` to get an error when the file is missing.
+
+        Returns:
+            The chunker itself, so the call can be chained.
+
+        Raises:
+            InvalidInputError: If samples is a string, or a sample is neither a string nor a path.
+            FileProcessingError: If a file cannot be read.
+            UnsupportedFileTypeError: If the file extension is not supported or is missing.
+        """
+        if self.frozen:
+            return self
+
+        for sample in samples:
+            if isinstance(sample, os.PathLike) or (
+                isinstance(sample, str) and self._is_existing_file(sample)
+            ):
+                fitted = self._fit_and_stream_tuples([sample])
+            elif isinstance(sample, str):
+                fitted = self._fit_and_stream_pairs([sample])
+            else:
+                raise InvalidInputError(
+                    "Each sample must be a string or a path.\n"
+                    f"  Found: (input={sample!r}, type={type(sample).__name__})"
+                )
+            deque(fitted, maxlen=0)
+
+        return self
 
     @validate_input
     def chunk_text(
@@ -446,17 +524,11 @@ class SelfTuningChunker:
             UnsupportedFileTypeError: If the file extension is not supported or is missing.
         """
 
-        def fit_and_stream_pairs(texts: IterableOfStr) -> Iterator:
-            for text in texts:
-                file_type = self._detect_file_type(text)
-                self._fit(text, file_type)
-                yield text, base_metadata, file_type
-
         chunk_func = partial(self.chunk_text, _already_fitted=True)
 
         yield from run_in_batch(
             func=chunk_func,
-            iterable_of_args=fit_and_stream_pairs(texts),
+            iterable_of_args=self._fit_and_stream_pairs(texts, base_metadata),
             iterable_name="texts",
             separator=separator,
             n_jobs=n_jobs,
@@ -563,25 +635,10 @@ class SelfTuningChunker:
             CallbackError: If a callback function (e.g., custom processors callbacks) fails during execution.
         """
 
-        def fit_and_stream_tuples(paths: IterableOfPath) -> Iterator:
-            for path in paths:
-                path = Path(path)
-                file_type = self._detect_file_type(path)
-                text_or_gen, metadata = self.document_chunker.extract_text_and_metadata(
-                    path, path.suffix
-                )
-
-                if isinstance(text_or_gen, str):
-                    text_or_gen = [text_or_gen]
-
-                for text in text_or_gen:
-                    self._fit(text, file_type)
-                    yield text, metadata, file_type
-
         chunk_func = partial(self.chunk_text, _already_fitted=True)
         chunks = run_in_batch(
             func=chunk_func,
-            iterable_of_args=fit_and_stream_tuples(paths),
+            iterable_of_args=self._fit_and_stream_tuples(paths),
             iterable_name="paths",
             separator=separator,
             n_jobs=n_jobs,

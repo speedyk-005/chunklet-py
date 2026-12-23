@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **SelfTuningChunker metric updaters**: Select KAMA (default), EMA, Welford mean, sliding median, or a custom `MetricUpdater` subclass to update learned metrics.
+- **SelfTuningChunker calibration**: `fit()` learns from sample files and texts without chunking them, and the `frozen` attribute keeps the learned state from changing afterwards.
 
 ### Changed
 - **yasbd supported languages**: Read the supported language codes from `yasbd.SUPPORTED_LANGUAGES` instead of the deprecated `get_supported_langs()`, and require `yasbd-lib>=1.1.0,<2.0`.
