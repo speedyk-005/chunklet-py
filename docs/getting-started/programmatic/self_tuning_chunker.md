@@ -35,7 +35,7 @@ Here's why:
 -  **Enriched Chunk Metadata:** Every chunk carries an `inferred_type` so you know exactly how each piece was classified.
 -  **Memory-Conscious Operation:** The batch methods are generators that yield chunks one at a time, so RAM stays happy even on big corpora.
 
-The `SelfTuningChunker` has four main methods: `chunk_text`, `chunk_file`, `chunk_texts`, and `chunk_files`. `chunk_text` and `chunk_file` return a list of [`DotDict`][chunklet.common.dotdict.DotDict] objects, while `chunk_texts` and `chunk_files` are memory-friendly generators that yield chunks one by one. Each `DotDict` has `content` (the actual text) and `metadata` (all the juicy details). Check the [Metadata guide](../metadata.md) for the full scoop!
+The `SelfTuningChunker` has four main chunking methods: `chunk_text`, `chunk_file`, `chunk_texts`, and `chunk_files`. `chunk_text` and `chunk_file` return a list of [`DotDict`][chunklet.common.dotdict.DotDict] objects, while `chunk_texts` and `chunk_files` are memory-friendly generators that yield chunks one by one. Each `DotDict` has `content` (the actual text) and `metadata` (all the juicy details). Check the [Metadata guide](../metadata.md) for the full scoop!
 
 ### Learnable Profiles: What Gets Learned ❓
 
@@ -265,6 +265,25 @@ print(chunker.learned_state)
     By default, each profile metric is updated with a [Kaufman Adaptive Moving Average (KAMA)](https://www.tradingview.com/support/solutions/43000773012-kaufman-s-adaptive-moving-average-kama/): the smoothing constant adapts to how efficiently the measurement is moving. When a metric is stable, the average moves slowly (keeps its estimate); when it swings, the average catches up faster. The first ten measurements per metric use the slowest constant, so the estimate warms up gently and doesn't get thrown off by a single noisy source.
 
     The memory is per-instance and per-profile, so code and document metrics learn independently. Reset it by creating a fresh `SelfTuningChunker`, or seed it from a previous run with `initial_state`.
+
+### Calibrate Once, Then Lock It 🔒
+
+Want every file in your corpus chunked with the same limits? Learn from a few representative samples with `fit()`, then set `frozen` so nothing drifts while you chunk the rest:
+
+```python
+from pathlib import Path
+
+chunker = SelfTuningChunker(lang="en", token_counter=word_counter)
+
+chunker.fit(["samples/sample_text.txt", Path("samples/sample_module.py"), prose])
+chunker.frozen = True
+
+chunks = list(chunker.chunk_files(all_files))
+```
+
+`fit()` takes file paths, raw texts, or a mix of both, and never produces chunks. A string that looks like a path is read as a file, and any other string is used as raw text. A short line of plain words also looks like a path, so give it longer samples. Pass a `Path` if a file name has unusual characters, such as brackets.
+
+Set `chunker.frozen = False` to start learning again.
 
 ### Choose a metric updater
 
