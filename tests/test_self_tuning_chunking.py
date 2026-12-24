@@ -261,23 +261,16 @@ def test_fit_does_not_chunk(chunker, monkeypatch):
 @pytest.mark.parametrize(
     "text",
     [
-        "no such file.txt",
-        "A sentence. " * 1000,
-        "\u6587" * 200,  # fewer than 260 characters, but too many bytes for a file name
+        "Is this a path? No, it is a sentence.",
+        "First line.\nSecond line.",
         "null \0 byte",
     ],
 )
 def test_fit_reads_other_strings_as_text(chunker, text):
-    """Test that a string that names no file is learned from as raw text."""
+    """Test that a string that does not look like a path is learned from as raw text."""
     chunker.fit([text])
 
     assert chunker.histories[("document", "max_sentences")]
-
-
-@pytest.mark.parametrize("text", ["", ".", "samples"])
-def test_fit_does_not_read_a_directory_as_a_file(chunker, text):
-    """Test that strings that name a directory (or nothing) don't raise."""
-    chunker.fit([text])
 
 
 def test_fit_rejects_invalid_samples(chunker):
@@ -288,10 +281,11 @@ def test_fit_rejects_invalid_samples(chunker):
         chunker.fit([42])
 
 
-def test_fit_raises_for_a_missing_path(chunker):
-    """Test that a missing file given as a Path is an error, not raw text."""
+@pytest.mark.parametrize("path_type", [str, Path])
+def test_fit_raises_for_a_missing_file(chunker, path_type):
+    """Test that a missing file is an error, not raw text."""
     with pytest.raises(FileProcessingError):
-        chunker.fit([Path("/path/to/nonexistent/file.py")])
+        chunker.fit([path_type("/path/to/nonexistent/file.py")])
 
 
 def test_frozen_keeps_the_learned_state(chunker):

@@ -281,7 +281,7 @@ chunker.frozen = True
 chunks = list(chunker.chunk_files(all_files))
 ```
 
-`fit()` takes file paths, raw texts, or a mix of both, and never produces chunks. A string is read as a file if it names an existing one, and is used as raw text otherwise. Pass a `Path` if you'd rather get an error when the file is missing.
+`fit()` takes file paths, raw texts, or a mix of both, and never produces chunks. A string that looks like a path is read as a file, and any other string is used as raw text. A short line of plain words also looks like a path, so give it longer samples. Pass a `Path` if a file name has unusual characters, such as brackets.
 
 Set `chunker.frozen = False` to start learning again.
 

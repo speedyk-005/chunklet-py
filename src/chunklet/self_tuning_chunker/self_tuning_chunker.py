@@ -21,7 +21,7 @@ from chunklet.code_chunker.patterns import FUNCTION_DECLARATION
 from chunklet.common.batch_runner import run_in_batch
 from chunklet.common.dotdict import DotDict
 from chunklet.common.logging_utils import log_info
-from chunklet.common.path_utils import is_binary_file, read_text_file
+from chunklet.common.path_utils import is_binary_file, is_path_like, read_text_file
 from chunklet.common.token_utils import count_tokens
 from chunklet.common.validation import IterableOfPath, IterableOfStr, validate_input
 from chunklet.document_chunker._plain_text_chunker import SECTION_BREAK_PATTERN
@@ -359,7 +359,7 @@ class SelfTuningChunker:
             self._fit_section_breaks(lines, paragraphs)
             self._fit_max_tokens_document(paragraphs)
 
-    def _fit_and_stream_pairs(
+    def _fit_texts_and_stream(
         self, texts: IterableOfStr, base_metadata: dict[str, Any] | None = None
     ) -> Iterator:
         """Fit each text, then yield the arguments `chunk_text` needs for it."""
@@ -368,7 +368,7 @@ class SelfTuningChunker:
             self._fit(text, file_type)
             yield text, base_metadata, file_type
 
-    def _fit_and_stream_tuples(self, paths: IterableOfPath) -> Iterator:
+    def _fit_paths_and_stream(self, paths: IterableOfPath) -> Iterator:
         """Fit each text extracted from the files, then yield the arguments `chunk_text` needs for it."""
         for path in paths:
             path = Path(path)
@@ -384,14 +384,6 @@ class SelfTuningChunker:
                 self._fit(text, file_type)
                 yield text, metadata, file_type
 
-    @staticmethod
-    def _is_existing_file(text: str) -> bool:
-        """Tell whether a string names an existing file, rather than being raw text."""
-        try:
-            return Path(text).is_file()
-        except (OSError, ValueError):  # too long or not valid as a path: raw text
-            return False
-
     @validate_input
     def fit(self, samples: IterableOfPath) -> Self:
         """
@@ -402,8 +394,9 @@ class SelfTuningChunker:
 
         Args:
             samples: A non-string iterable of file paths, raw texts, or a mix of both.
-                A string is read as a file if it names an existing one, and is used as
-                raw text otherwise. Pass a `Path` to get an error when the file is missing.
+                A string that looks like a path is read as a file, and any other string
+                is used as raw text. A short line of plain words also looks like a path.
+                Pass a `Path` for files with unusual characters in their name.
 
         Returns:
             The chunker itself, so the call can be chained.
@@ -418,11 +411,11 @@ class SelfTuningChunker:
 
         for sample in samples:
             if isinstance(sample, os.PathLike) or (
-                isinstance(sample, str) and self._is_existing_file(sample)
+                isinstance(sample, str) and is_path_like(sample)
             ):
-                fitted = self._fit_and_stream_tuples([sample])
+                fitted = self._fit_paths_and_stream([sample])
             elif isinstance(sample, str):
-                fitted = self._fit_and_stream_pairs([sample])
+                fitted = self._fit_texts_and_stream([sample])
             else:
                 raise InvalidInputError(
                     "Each sample must be a string or a path.\n"
@@ -528,7 +521,7 @@ class SelfTuningChunker:
 
         yield from run_in_batch(
             func=chunk_func,
-            iterable_of_args=self._fit_and_stream_pairs(texts, base_metadata),
+            iterable_of_args=self._fit_texts_and_stream(texts, base_metadata),
             iterable_name="texts",
             separator=separator,
             n_jobs=n_jobs,
@@ -638,7 +631,7 @@ class SelfTuningChunker:
         chunk_func = partial(self.chunk_text, _already_fitted=True)
         chunks = run_in_batch(
             func=chunk_func,
-            iterable_of_args=self._fit_and_stream_tuples(paths),
+            iterable_of_args=self._fit_paths_and_stream(paths),
             iterable_name="paths",
             separator=separator,
             n_jobs=n_jobs,
