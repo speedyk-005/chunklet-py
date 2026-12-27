@@ -4,7 +4,7 @@ site_description: "One library to split them all: Sentence, Code, Docs— RAG-re
 repo_url: https://github.com/speedyk-005/chunklet-py
 
 theme:
-  name: material
+  name: materialx
   logo: img/logo.svg
   icon:
     annotation: material/plus-circle-outline

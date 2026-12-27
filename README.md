@@ -360,6 +360,7 @@ A huge thank you to the awesome people who helped shape Chunklet-py:
 - [@kanalia7355](https://github.com/kanalia7355): updated the yasbd language lookup for yasbd v1.1.0 (#118).
 
 - [@sanskar024](https://github.com/sanskar024): added pluggable metric updaters for SelfTuningChunker (#116).
+- [@alpargarib](https://github.com/alpargarib): added `fit()` and `frozen` to SelfTuningChunker (#121).
 
 ---
 
