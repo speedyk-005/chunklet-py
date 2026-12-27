@@ -6,12 +6,12 @@ Note: For languages not explicitly listed below, a universal,
 regex-based sentence splitter is used as a fallback to ensure broad compatibility.
 """
 
-from yasbd import get_supported_langs
+from yasbd import SUPPORTED_LANGUAGES as _YASBD_SUPPORTED_LANGUAGES
 
 # Yasbd is our own lib built to be more accurate and faster than PySBD
 # and also supports more languages (39)
 # https://github.com/speedyk-005/yasbd-lib#-supported-languages-api
-YASBD_SUPPORTED_LANGUAGES = set(get_supported_langs()) - {"auto"}
+YASBD_SUPPORTED_LANGUAGES = set(_YASBD_SUPPORTED_LANGUAGES) - {"auto"}
 
 
 # Languages unique to Indic NLP Library that are NOT supported by the other libraries (11)

@@ -131,3 +131,13 @@ def test_special_handler_exists(splitter, lang):
 def test_universal_splitter_basic(universal_splitter, text, expected_sentences):
     """text that UniversalSplitter handles Latin, CJK, abbreviations, numbers, quotes."""
     assert universal_splitter.split(text) == expected_sentences
+
+
+def test_yasbd_supported_languages_excludes_auto():
+    """YASBD_SUPPORTED_LANGUAGES mirrors yasbd.SUPPORTED_LANGUAGES minus "auto"."""
+    from yasbd import SUPPORTED_LANGUAGES as YASBD_CODES
+
+    from chunklet.sentence_splitter.languages import YASBD_SUPPORTED_LANGUAGES
+
+    assert "auto" not in YASBD_SUPPORTED_LANGUAGES
+    assert YASBD_SUPPORTED_LANGUAGES == set(YASBD_CODES) - {"auto"}
