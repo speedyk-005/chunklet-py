@@ -109,19 +109,21 @@ class PlainTextChunker:
 
     def _create_chunks(
         self,
-        chunks: Iterable[str],
+        chunks: Iterable[tuple[str, int]],
         base_metadata: dict[str, Any],
         span_finder: DeterministicSpanFinder,
     ) -> list[DotDict]:
         """Helper to create a list of DotDict objects for chunks with embedded metadata and auto-assigned chunk numbers."""
         chunks_out = []
-        for i, chunk_str in enumerate(chunks, start=1):
+        for i, (chunk_str, overlap_length) in enumerate(chunks, start=1):
             chunk = DotDict({})
             chunk.content = chunk_str.strip()
             chunk.metadata = copy.deepcopy(base_metadata)
             chunk.metadata["chunk_num"] = i
+            overlap = chunk_str[:overlap_length].removeprefix(self.continuation_marker)
             chunk.metadata["span"] = span_finder.find_span(
-                chunk_str.removeprefix(self.continuation_marker)
+                chunk_str.removeprefix(self.continuation_marker),
+                overlap=overlap,
             )
             chunks_out.append(chunk)
         return chunks_out
@@ -326,9 +328,10 @@ class PlainTextChunker:
         max_sentences: int,
         max_section_breaks: int,
         overlap_percent: int | float,
-    ) -> list[str]:
-        """Groups sentences into chunks based on the specified constraints."""
+    ) -> list[tuple[str, int]]:
+        """Group sentences, retaining the overlap prefix used for each chunk."""
         chunks = []
+        overlap_length = 0
         curr_chunk = []
         constraint_counter = {
             "token_count": 0,
@@ -391,7 +394,7 @@ class PlainTextChunker:
                     has_remnant = bool(unfitted)
                     sentences[index] = unfitted
 
-                chunks.append("\n".join(curr_chunk))  # Considered complete
+                chunks.append(("\n".join(curr_chunk), overlap_length))
 
                 curr_chunk = self._prepare_next_chunk(
                     curr_chunk=curr_chunk,
@@ -402,6 +405,8 @@ class PlainTextChunker:
                     token_counter=token_counter,
                     constraint_counter=constraint_counter,
                 )
+
+                overlap_length = len("\n".join(curr_chunk))
 
                 if has_remnant:
                     # The sentence was split; its unfitted remnant was stored
@@ -417,7 +422,7 @@ class PlainTextChunker:
 
         # Add the last chunk if it exists
         if curr_chunk:
-            chunks.append("\n".join(curr_chunk))
+            chunks.append(("\n".join(curr_chunk), overlap_length))
 
         return chunks
 
