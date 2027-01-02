@@ -1,3 +1,6 @@
+from bisect import bisect_left
+
+
 class DeterministicSpanFinder:
     """
     Find a substring span within full text, ignoring non-alphanumeric characters.
@@ -19,51 +22,93 @@ class DeterministicSpanFinder:
         self.cleaned_full_text, self.index_map = self._build_index_map(text)
         self._last_end = 0
 
-    def _build_index_map(self, text: str) -> tuple[str, dict[int, int]]:
+    def _build_index_map(self, text: str) -> tuple[str, list[int]]:
         """Build a cleaned text string and index map for fast searching."""
-        index_map = {}
-        curr_idx = 0
+        index_map = []
         chars = []
 
         for i, ch in enumerate(text):
             if ch.isalnum() or ch == "#":
                 chars.append(ch)
-                index_map[curr_idx] = i
-                curr_idx += 1
+                index_map.append(i)
 
         return "".join(chars), index_map
 
-    def find_span(self, text: str) -> tuple[int, int]:
-        """
-        Find the start and end indices of a substring within the original text.
+    @staticmethod
+    def _normalize(text: str) -> str:
+        return "".join(ch for ch in text if ch.isalnum() or ch == "#")
 
-        The search is performed in two stages:
-        1. Exact match on the original text.
-        2. Normalized alphanumeric match if exact match fails.
+    def _include_edge(self, boundary: int, edge: str, *, left: bool, limit: int) -> int:
+        """Include matching edge punctuation, allowing splitter whitespace changes."""
+        pos = boundary
+        for ch in reversed(edge) if left else edge:
+            if ch.isspace():
+                continue
+            while pos != limit:
+                source_ch = self.full_text[pos - 1 if left else pos]
+                pos += -1 if left else 1
+                if not source_ch.isspace():
+                    if source_ch != ch:
+                        return boundary
+                    break
+            else:
+                return boundary
+        return pos
 
-        Args:
-            text: The query substring.
+    def find_span(self, text: str, *, overlap: str = "") -> tuple[int, int]:
+        """Find this chunk in source order, returning a half-open character span.
 
-        Returns:
-            A tuple consists of start and end indexes in the original text.
-            (-1, -1) is returned if no match is found.
+        An overlap prefix explicitly carried from the previous chunk is allowed
+        to reuse its source text. Identical content alone does not imply overlap.
         """
         stripped = text.strip()
+        cursor = self._last_end
+        clean_cursor = None
 
-        if (start := self.full_text.find(stripped, self._last_end)) != -1:
+        if overlap:
+            clean_cursor = bisect_left(self.index_map, cursor)
+            prefix = self._normalize(overlap)
+            # The splitter may have changed whitespace or punctuation, so rewind
+            # by the number of retained characters, not the generated string length.
+            if prefix and self.cleaned_full_text.endswith(prefix, 0, clean_cursor):
+                clean_cursor -= len(prefix)
+                cursor = self.index_map[clean_cursor]
+                leading = overlap.strip().partition(prefix[0])[0]
+                cursor = self._include_edge(cursor, leading, left=True, limit=0)
+            elif not prefix:
+                cursor = self._include_edge(cursor, overlap, left=True, limit=0)
+
+        start = cursor
+        if stripped:
+            while start < len(self.full_text) and self.full_text[start].isspace():
+                start += 1
+        if self.full_text.startswith(stripped, start):
             end = start + len(stripped)
-            self._last_end = end
-            return start, end
-
-        cleaned_text = "".join(ch for ch in text if ch.isalnum() or ch == "#")
-
-        pos = self.cleaned_full_text.find(cleaned_text)
-        if pos != -1:
+        elif cleaned := self._normalize(stripped):
+            if clean_cursor is None:
+                clean_cursor = bisect_left(self.index_map, cursor)
+            pos = self.cleaned_full_text.find(cleaned, clean_cursor)
+            if pos == -1:
+                return -1, -1
             start = self.index_map[pos]
-            end = start + len(cleaned_text) + 1
-            return start, end
+            end = self.index_map[pos + len(cleaned) - 1] + 1
+            # Retain literal edge punctuation if present, but never swallow an
+            # unrelated source character to compensate for removed separators.
+            leading = stripped.partition(cleaned[0])[0]
+            trailing = stripped.rpartition(cleaned[-1])[2]
+            start = self._include_edge(start, leading, left=True, limit=cursor)
+            end = self._include_edge(
+                end, trailing, left=False, limit=len(self.full_text)
+            )
+        else:
+            # Punctuation-only chunks still have an exact span, or no match.
+            start = self.full_text.find(stripped, cursor)
+            if start == -1:
+                return -1, -1
+            end = start + len(stripped)
 
-        return -1, -1
+        self._last_end = end
+        return start, end
 
 
 if __name__ == "__main__":  # pragma: no cover

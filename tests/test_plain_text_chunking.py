@@ -228,9 +228,9 @@ def test_split_sentence_remnant_is_not_duplicated(chunker):
         ("Hello world", "Hello world", (0, 11)),
         ("Hello world", "world", (6, 11)),
         # With punctuation variations
-        ("Hello, world! Test.", "Hello world", (0, 11)),
+        ("Hello, world! Test.", "Hello world", (0, 12)),
         ("Test... Python is great.", "Python is great", (8, 23)),
-        ("Yes--no maybe", "Yes no maybe", (0, 11)),
+        ("Yes--no maybe", "Yes no maybe", (0, 13)),
         # Not found
         ("Hello world", "not found", (-1, -1)),
     ],
@@ -257,6 +257,78 @@ def test_span_finder_repeated_text_advances():
     assert first[0] == text.index("Apple pie is")
     assert second[0] == text.rindex("Apple pie is")
     assert first != second
+
+
+@pytest.mark.parametrize(
+    "overlap,expected",
+    [
+        (0, [(0, 15), (16, 31)]),
+        (50, [(0, 15), (9, 22), (16, 31)]),
+    ],
+)
+def test_repeated_chunk_spans_reference_the_original_text(overlap, expected):
+    text = "Alpha.   Bravo! Alpha.   Bravo!"
+    chunks = DocumentChunker(
+        lang="en", max_sentences=2, overlap_percent=overlap
+    ).chunk_text(text)
+
+    assert [chunk.metadata.span for chunk in chunks] == expected
+    for chunk in chunks:
+        start, end = chunk.metadata.span
+        assert text[start:end].split() == chunk.content.split()
+
+
+def test_only_generated_continuation_markers_are_removed_from_spans():
+    text = "Continuation starts here, then ends. Next sentence."
+    chunks = DocumentChunker(
+        lang="en",
+        max_sentences=1,
+        overlap_percent=50,
+        continuation_marker="Continuation",
+    ).chunk_text(text)
+
+    assert chunks[1].content.startswith("Continuation then ends.")
+    assert [chunk.metadata.span for chunk in chunks] == [
+        (0, text.index(" Next")),
+        (text.index("then"), len(text)),
+    ]
+
+
+def test_overlap_preserves_source_punctuation_across_whitespace_changes():
+    text = "… Alpha runs.\r\nBeta runs.\r\n… Alpha runs.\r\nBeta runs."
+    chunks = DocumentChunker(lang="en", max_sentences=2, overlap_percent=50).chunk_text(
+        text
+    )
+    start, end = chunks[-1].metadata.span
+    assert (start, end) == (text.rindex("…"), len(text))
+    assert text[start:end].split() == chunks[-1].content.removeprefix("...").split()
+
+
+def test_normalized_occurrence_before_later_literal_match():
+    from chunklet.document_chunker.span_finder import DeterministicSpanFinder
+
+    finder = DeterministicSpanFinder("One.  Two! One.\nTwo!")
+    assert finder.find_span("One.\nTwo!") == (0, 10)
+    assert finder.find_span("One.\nTwo!") == (11, 20)
+
+
+def test_normalized_and_exact_spans_share_a_cursor():
+    from chunklet.document_chunker.span_finder import DeterministicSpanFinder
+
+    text = "«猫——犬!» | «猫——犬!» | «猫——犬!»"
+    finder = DeterministicSpanFinder(text)
+    assert finder.find_span("«猫 犬!»") == (0, 7)
+    assert finder.find_span("«猫——犬!»") == (10, 17)
+    assert finder.find_span("«猫 犬!»") == (20, 27)
+    assert finder.find_span("«猫 犬!»") == (-1, -1)
+
+
+def test_unmatched_punctuation_has_no_normalized_span():
+    from chunklet.document_chunker.span_finder import DeterministicSpanFinder
+
+    finder = DeterministicSpanFinder("!!")
+    assert finder.find_span("?") == (-1, -1)
+    assert finder.find_span("!!") == (0, 2)
 
 
 # --- Batch chunking Tests---
