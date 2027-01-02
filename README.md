@@ -361,6 +361,8 @@ A huge thank you to the awesome people who helped shape Chunklet-py:
 
 - [@sanskar024](https://github.com/sanskar024): added pluggable metric updaters for SelfTuningChunker (#116).
 - [@alpargarib](https://github.com/alpargarib): added `fit()` and `frozen` to SelfTuningChunker (#121).
+- [@DrNetzach](https://github.com/DrNetzach): added a source-linked keyword retrieval example (#123).
+- [@h-gunasekara](https://github.com/h-gunasekara): added an example comparing how much text gets sent for embedding at three overlap settings (#124).
 
 ---
 
