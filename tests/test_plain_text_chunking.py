@@ -278,6 +278,22 @@ def test_repeated_chunk_spans_reference_the_original_text(overlap, expected):
         assert text[start:end].split() == chunk.content.split()
 
 
+def test_only_generated_continuation_markers_are_removed_from_spans():
+    text = "Continuation starts here, then ends. Next sentence."
+    chunks = DocumentChunker(
+        lang="en",
+        max_sentences=1,
+        overlap_percent=50,
+        continuation_marker="Continuation",
+    ).chunk_text(text)
+
+    assert chunks[1].content.startswith("Continuation then ends.")
+    assert [chunk.metadata.span for chunk in chunks] == [
+        (0, text.index(" Next")),
+        (text.index("then"), len(text)),
+    ]
+
+
 def test_overlap_preserves_source_punctuation_across_whitespace_changes():
     text = "… Alpha runs.\r\nBeta runs.\r\n… Alpha runs.\r\nBeta runs."
     chunks = DocumentChunker(lang="en", max_sentences=2, overlap_percent=50).chunk_text(
