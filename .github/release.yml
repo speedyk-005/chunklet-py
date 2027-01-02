@@ -18,7 +18,6 @@ changelog:
       labels:
         - refactor
         - performance
-        - python
         - optimization
         - breaking-changes
 
@@ -26,3 +25,8 @@ changelog:
       labels:
         - bug
         - bug-fixes
+
+    - title: '📝 Documentation'
+      labels:
+        - documentation
+        - example
